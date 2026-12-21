@@ -86,7 +86,8 @@ is supported -- configure via the ``tickers`` Dag parameter.
   and one that cannot be parsed is skipped and listed in the loader's
   ``skipped_files`` XCom.
 * Each filing is checked against ``filings_10k.spec.yaml`` before it is
-  embedded. A filing without the required metadata or items is held back,
+  embedded. A filing without the required metadata or items, or without its
+  revenue or net income in SEC's company facts, is held back,
   with the reasons in the task log and in ``check_filings``' ``held_back``
   XCom, and its company keeps the chunks of its last filing that passed,
   instead of having the filing's cover pages indexed.
@@ -123,7 +124,7 @@ from airflow.providers.common.ai.example_dags.filings_10k import (
     describe_source,
     filings_store,
 )
-from airflow.providers.common.ai.example_dags.sec_edgar import FORM_10K, download_recent_filings
+from airflow.providers.common.ai.example_dags.sec_edgar import FORM_10K, download_recent_filings, filing_facts
 from airflow.providers.common.ai.operators.document_loader import DocumentLoaderOperator
 from airflow.providers.common.ai.operators.llamaindex_embedding import LlamaIndexEmbeddingOperator
 from airflow.providers.common.ai.operators.llamaindex_retrieval import LlamaIndexRetrievalOperator
@@ -324,7 +325,12 @@ def example_llamaindex_10k_index():
 
     @task
     def check_filings(loaded: list[list[dict]], ti) -> list[dict]:
-        result, held_back, noted = [], [], []
+        # The numbers each filing reported, from SEC's company facts: one request per company. The
+        # spec holds back a filing without its revenue or net income.
+        facts = filing_facts(
+            [documents[0]["metadata"] for documents in loaded if documents], EDGAR_USER_AGENT
+        )
+        result, held_back, noted, reported = [], [], [], []
         for documents in loaded:
             # A company whose filing was skipped or breaks the spec is left out, so it keeps the
             # chunks of its last filing that passed.
@@ -332,7 +338,7 @@ def example_llamaindex_10k_index():
                 continue
             # One document per item of a filing that passes, each carrying the filing's
             # document_id, which the spec builds from its primary key.
-            check = SPEC.check(documents, by_section=True)
+            check = SPEC.check(documents, by_section=True, facts=facts)
             ticker = documents[0]["metadata"].get("ticker")
             whose = f"{ticker}'s" if ticker else "a"
             log.info("Checked %s 10-K against the %s spec: %s", whose, check.spec, check.summary)
@@ -350,10 +356,20 @@ def example_llamaindex_10k_index():
                 held_back.append({"ticker": ticker, "file_name": filing.file_name, "reasons": reasons})
             if check.passed:
                 result.append({"documents": check.passed})
-        # Why each filing was held back, and what was noted in the ones that weren't, to read
-        # without opening the task log.
+                [filing] = check.results
+                reported.append(
+                    {
+                        "ticker": ticker,
+                        "document_id": filing.document_id,
+                        "fiscal_year": check.passed[0]["metadata"]["fiscal_year"],
+                        **{name: fact.value for name, fact in filing.facts.items()},
+                    }
+                )
+        # Why each filing was held back, what was noted in the ones that weren't, and the numbers
+        # each filing that passed reported, such as its revenue, for a later task to use.
         ti.xcom_push(key="held_back", value=held_back)
         ti.xcom_push(key="noted", value=noted)
+        ti.xcom_push(key="facts", value=reported)
         return result
 
     LlamaIndexEmbeddingOperator.partial(
