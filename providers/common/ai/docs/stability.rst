@@ -257,6 +257,10 @@ Everything this provider ships that is not in the table above is experimental.
        (:doc:`rag_pipelines`)
      - Whether retrieval pipelines belong in this provider, which bridges Airflow to agent
        frameworks rather than replacing them, is still open.
+   * - Document specs: :class:`~airflow.providers.common.ai.document_spec.DocumentSpec` and
+       its spec file format (:doc:`document_specs`)
+     - New, and the format is still growing: the numbers a document must report and the
+       documents it relates to are planned.
    * - :class:`~airflow.providers.common.ai.toolsets.datafusion.DataFusionToolset`
        (:doc:`toolsets/datafusion`)
      - Runs on the DataFusion engine of ``common.sql``, which pins ``datafusion`` below 52
